@@ -6,7 +6,9 @@ the HTTP uvicorn worker processes.
 
 import logging
 import signal
+import tempfile
 import time
+from pathlib import Path
 
 from redis import Redis
 from redis.exceptions import RedisError
@@ -19,6 +21,10 @@ from app.core.observability import configure_logging
 # Named explicitly: run as `python -m app.worker` this module is `__main__`, outside the "app"
 # logger tree that configure_logging enables at INFO, and every worker log line was dropped.
 logger = logging.getLogger("app.worker")
+
+# Touched after every queue poll that reached Redis. The container healthcheck reads its age,
+# so a worker that is stuck, or cut off from Redis, shows as unhealthy instead of just "Up".
+HEARTBEAT_FILE = Path(tempfile.gettempdir()) / "dateno-worker-alive"
 
 
 def build_worker_queue(settings: Settings | None = None) -> RedisEmailQueue:
@@ -70,6 +76,7 @@ def run_worker(*, max_cycles: int | None = None) -> int:
         try:
             if queue.consume_one(timeout=2):
                 processed += 1
+            HEARTBEAT_FILE.touch()
         except RedisError:
             logger.warning("Redis connection error in worker; retrying in 2s", exc_info=True)
             time.sleep(2.0)
