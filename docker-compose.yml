@@ -54,6 +54,10 @@ services:
 
   backend:
     build: ./backend
+    # One name for local builds and the registry: set REGISTRY (e.g. myregistry.azurecr.io)
+    # and TAG (e.g. the commit) in .env, then `docker compose build && docker compose push`
+    # on the build machine and `docker compose pull` on the server.
+    image: ${REGISTRY:-local}/dateno-backend:${TAG:-latest}
     container_name: dateno_backend
     restart: unless-stopped
     environment:
@@ -107,7 +111,9 @@ services:
       retries: 20
 
   worker:
+    # The backend's image with another command, so the registry holds one image, not two.
     build: ./backend
+    image: ${REGISTRY:-local}/dateno-backend:${TAG:-latest}
     container_name: dateno_worker
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]
@@ -131,14 +137,29 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    # The worker refreshes this file after every queue poll that reached Redis; older than a
+    # minute means it is stuck or cut off, which "Up" alone would hide.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, tempfile, time; f = os.path.join(tempfile.gettempdir(), 'dateno-worker-alive'); sys.exit(not os.path.exists(f) or time.time() - os.path.getmtime(f) > 60)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
 
   web:
     build:
       context: ./frontend
       args:
         VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+    image: ${REGISTRY:-local}/dateno-web:${TAG:-latest}
     container_name: dateno_web
     restart: unless-stopped
+    # The app's own page from nginx itself, without touching the backend.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     # Only on the proxy network, so its requests to the backend always come from this fixed
     # address, the one address the backend trusts (FORWARDED_ALLOW_IPS above).
     networks:

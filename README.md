@@ -147,6 +147,25 @@ docker compose exec backend python -m app.cli create-admin --email ... --name ..
 
 The production file adds [Caddy](https://caddyserver.com), which obtains and renews a Let's Encrypt certificate, redirects HTTP to HTTPS and sends HSTS. It switches the backend to `APP_ENV=production` with `PUBLIC_URL=https://DOMAIN`, and publishes only ports 80 and 443: the database and the nginx container are no longer reachable from outside. nginx takes the client address only from Caddy, so rate limits still see real visitors.
 
+### Deploying prebuilt images (e.g. Azure Container Registry)
+
+To build once and run the same images on the server, set `REGISTRY` (for example `myregistry.azurecr.io`) and `TAG` (for example the commit) in `.env`, then on the build machine:
+
+```bash
+az acr login --name myregistry
+docker compose build                      # VITE_SENTRY_DSN is built into the web image here
+docker compose push backend web           # the worker runs the backend image
+```
+
+The server needs no source code: only `docker-compose.yml`, `docker-compose.prod.yml`, the `deploy/` folder and its own `.env` with the production settings above plus the same `REGISTRY` and `TAG`:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build
+```
+
+To roll back, set `TAG` to the previous value and run the same two commands. Migrations run when the backend starts, so a rollback past a migration needs `alembic downgrade` first. They also assume one backend container; with several, run them once before starting the others.
+
 ### Monitoring
 
 - **Logs:** the backend writes one line per request with its method, path, status, duration and an id. nginx assigns the id and the browser receives it as `X-Request-ID`, so a customer's report can be matched to the log lines (`docker compose logs backend | grep <id>`). `LOG_FORMAT=json` (the production default) makes each line a JSON object for log collectors.
