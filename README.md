@@ -98,7 +98,7 @@ Every API error carries a stable `code` and `params`, which the frontend transla
 
 ## Quick Start with Docker & PostgreSQL
 
-Docker Compose runs four containers: PostgreSQL (`postgres:16-alpine`), the FastAPI backend (which applies the Alembic migrations, including the menu seed, on every start), the React app served by nginx, which also proxies `/api` and `/media` to the backend, and a backup job.
+Docker Compose runs six containers: PostgreSQL (`postgres:16-alpine`), Redis (shared rate limits, cache, email queue and live status updates), the FastAPI backend (which applies the Alembic migrations, including the menu seed, on every start), a background worker that sends emails, the React app served by nginx, which also proxies `/api` and `/media` to the backend, and a backup job. nginx and the backend talk over their own `proxy` network, and the backend accepts a client address only from nginx.
 
 ### 1. Clone the repository & configure environment
 ```bash
@@ -116,7 +116,7 @@ docker compose up -d --build
 - **Web Application:** [http://localhost:8000](http://localhost:8000)
 - **Admin (local mode only):** `datduongtandat385@gmail.com` / `12345678`
 - **Sign-up codes (local mode):** printed by `docker compose logs -f backend`
-- **PostgreSQL Database:** `localhost:5432` (Database: `dateno`, User and Password from `.env`)
+- **PostgreSQL Database:** `localhost:5432`, from this machine only (Database: `dateno`, User and Password from `.env`)
 
 ### 3. Stop the containers
 ```bash
@@ -138,7 +138,7 @@ docker run --rm -v restaurant_project_media:/media -v "$PWD/backups:/restore:ro"
 
 ### Production with HTTPS
 
-On a server with a domain name pointing at it, set `DOMAIN`, `ACME_EMAIL`, a random `SECRET_KEY` and real SMTP settings in `.env`, then:
+On a server with a domain name pointing at it, set `APP_ENV=production`, `DOMAIN`, `ACME_EMAIL`, a random `SECRET_KEY` and real SMTP settings in `.env`, then:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
@@ -156,7 +156,7 @@ The production file adds [Caddy](https://caddyserver.com), which obtains and ren
 
 All settings live in `.env`; see [`.env.example`](.env.example).
 
-- **`APP_ENV=local`** prints emails to the backend log, enables the MoMo sandbox when no MoMo keys are set, marks cookies non-Secure for plain HTTP and seeds the admin above. Use `production` only behind HTTPS; it seeds no admin, so create one with `docker compose exec backend python -m app.cli create-admin --email ... --name ... --phone ...`.
+- **`APP_ENV`** must be set in `.env`; Compose refuses to start without it. `local` prints emails to the backend log, enables the MoMo sandbox when no MoMo keys are set, marks cookies non-Secure for plain HTTP and seeds the admin above. It only starts with a `PUBLIC_URL` on this machine (`localhost`, `127.0.0.1`), so a server reachable by others cannot run in it by mistake. Use `production` only behind HTTPS; it seeds no admin, so create one with `docker compose exec backend python -m app.cli create-admin --email ... --name ... --phone ...`. Outside local mode the seeded admin's published password never signs in, even in a database first migrated in local mode; give that account a new password with the reset flow or `create-admin`.
 - **Database password with special characters:** keep the raw password in `DB_PASSWORD` (Postgres uses it to create the user) and also set `DATABASE_URL` with the password URL-encoded (the backend connects with it).
 - **MoMo:** register at [business.momo.vn](https://business.momo.vn), copy the test environment's partner code, access key and secret key into `MOMO_PARTNER_CODE`, `MOMO_ACCESS_KEY` and `MOMO_SECRET_KEY`, and set `PUBLIC_URL` to the address customers use. MoMo must be able to reach `PUBLIC_URL/api/payments/momo/ipn`; on a development machine it cannot, and results arrive only when the customer returns to the site. Switch `MOMO_ENDPOINT` to `https://payment.momo.vn` with production keys to take real money.
 - **Real emails:** set `SMTP_USERNAME` to a Gmail address and `SMTP_PASSWORD` to a Google [App Password](https://myaccount.google.com/apppasswords); `MAIL_FROM` defaults to the username.
@@ -165,9 +165,9 @@ All settings live in `.env`; see [`.env.example`](.env.example).
 
 - **Sign-up reveals taken emails and phone numbers.** It answers `email_taken` or `phone_taken`, so anyone can check whether an address has an account. Closing this needs a sign-up that always replies "check your inbox" and tells an existing owner by email instead, and phone numbers would still give it away.
 - **Guesses spread over many addresses are not stopped.** Failed sign-ins are counted per address and email, never per account, by design: a per-account lock leaks which accounts exist and lets anyone lock a customer out. Someone with many IPs can therefore keep guessing one account's password slowly; the 8-character minimum is the remaining defence.
-- **Counters live in one process's memory.** Rate limits, failed sign-ins and the stand-in reset codes for unknown emails reset when the backend restarts, and several backend processes or replicas would each count separately. Scaling out needs a shared store such as Redis first.
+- **Counters need Redis to be shared.** With `REDIS_URL` set (the Compose default), rate limits, failed sign-ins and the stand-in reset codes live in Redis and every backend process counts together. Without it, or while Redis is unreachable, each process falls back to its own memory, so limits loosen and live updates only reach streams on the same process; `/api/health/ready` reports Redis as down.
 - **Small timing differences remain.** A reset request for a real account writes a code to the database and one for an unknown email does not; the difference is a few milliseconds, well inside normal network jitter, but it is not zero.
-- **Client addresses come from the proxy.** The bundled nginx overwrites `X-Forwarded-For`; behind another proxy or load balancer, make sure it does too, or visitors share one address (or can pick their own).
+- **Client addresses come from the proxy.** The bundled nginx overwrites `X-Forwarded-For`, and the backend trusts that header only from nginx's fixed address (`FORWARDED_ALLOW_IPS`). Behind another proxy or load balancer, make sure it overwrites the header too, or visitors share one address (or can pick their own).
 - **Late MoMo charges need a manual refund.** If MoMo charges an attempt the customer already abandoned (a retry or a switch to cash) or an order cancelled meanwhile, the backend logs an error instead of changing the order; refund it from the MoMo portal. There is no automatic reconciliation with MoMo's query API, so a payment whose IPN and return were both lost stays unpaid until checked by hand.
 - **The activity log is not tamper-proof.** It is an ordinary table: anyone with database access can edit it, and it is kept forever. It records actions taken through the admin console, not changes made directly in the database or by `create-admin`.
 - **HSTS and the Secure cookie flag need the production setup.** Plain `docker compose up` serves HTTP only; use `docker-compose.prod.yml` for anything public.

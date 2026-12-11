@@ -17,8 +17,10 @@ services:
       POSTGRES_DB: ${DB_NAME:-dateno}
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    # Loopback only: with the default password, a port open on every interface would hand the
+    # whole database to anyone on the same network. Tools on this machine still reach it.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -56,13 +58,18 @@ services:
     restart: unless-stopped
     environment:
       # local: OTP emails print to this container's log, MoMo runs in sandbox mode and the
-      # local admin is seeded. Use production only behind HTTPS.
-      APP_ENV: ${APP_ENV:-local}
+      # local admin is seeded. Use production only behind HTTPS. No default: a server started
+      # without choosing would otherwise run in local mode.
+      APP_ENV: ${APP_ENV:?Set APP_ENV in .env to local or production}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
       # Set DATABASE_URL yourself when the password needs URL-encoding.
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-dateno}}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
+      # uvicorn takes the client address from X-Forwarded-For only when nginx sent the request;
+      # anything else on this network would otherwise pick its own address per request and
+      # slip past every per-address limit.
+      FORWARDED_ALLOW_IPS: 172.29.0.10
       DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
       MEDIA_DIR: /app/media
@@ -85,6 +92,9 @@ services:
       EMAIL_WORKER_ENABLED: ${EMAIL_WORKER_ENABLED:-true}
     volumes:
       - media:/app/media
+    networks:
+      - default
+      - proxy
     depends_on:
       db:
         condition: service_healthy
@@ -102,7 +112,7 @@ services:
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]
     environment:
-      APP_ENV: ${APP_ENV:-local}
+      APP_ENV: ${APP_ENV:?Set APP_ENV in .env to local or production}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-dateno}}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -129,6 +139,11 @@ services:
         VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
     container_name: dateno_web
     restart: unless-stopped
+    # Only on the proxy network, so its requests to the backend always come from this fixed
+    # address, the one address the backend trusts (FORWARDED_ALLOW_IPS above).
+    networks:
+      proxy:
+        ipv4_address: 172.29.0.10
     ports:
       - "${WEB_PORT:-8000}:80"
     volumes:
@@ -170,6 +185,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+
+networks:
+  # Only nginx and the backend: requests reach the backend from nginx's fixed address alone.
+  # A separate network, so the default one (and an existing install's containers on it)
+  # stays as it was.
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
 
 volumes:
   postgres_data:

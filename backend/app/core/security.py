@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from collections.abc import Callable
 
 from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
@@ -42,36 +43,45 @@ def hash_otp_code(code: str) -> str:
     return hmac.new(key, code.encode(), hashlib.sha256).hexdigest()
 
 
-def create_email_verification_token(user_id: int, email: str, code: str) -> str:
-    """Signs (user_id, email, code) with SECRET_KEY so a link in the inbox can verify the
-    account in one click, even when opened in another browser or on a phone."""
-    raw = json.dumps([user_id, email, code], separators=(",", ":")).encode()
-    payload = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+def _sign_verification_payload(payload: str, email: str) -> str:
+    # The email is signed but not carried, so the link stays bound to the address it was sent
+    # to without revealing it.
     key = get_settings().secret_key.encode()
-    sig = hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
-    return f"{payload}.{sig}"
+    return hmac.new(key, f"{payload}|{email}".encode(), hashlib.sha256).hexdigest()
 
 
-def verify_email_verification_token(token: str) -> tuple[int, str, str] | None:
-    """Returns (user_id, email, code) when the signature is valid, or None."""
+def create_email_verification_token(user_id: int, email: str, code: str) -> str:
+    """Signs (user_id, keyed hash of the code) so a link in the inbox can verify the account in
+    one click, even when opened in another browser or on a phone.
+
+    The code itself is not in the link: links pass through mail scanners, proxies and browser
+    history, and the typed code would work for anyone who read it there. The keyed hash only
+    matches the stored one and cannot be turned back into a code without SECRET_KEY."""
+    raw = json.dumps([user_id, hash_otp_code(code)], separators=(",", ":")).encode()
+    payload = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    return f"{payload}.{_sign_verification_payload(payload, email)}"
+
+
+def verify_email_verification_token(
+    token: str, email_of: Callable[[int], str | None]
+) -> tuple[int, str] | None:
+    """Returns (user_id, code_hash) when the token was signed for that user's current email."""
     payload, dot, sig = token.strip().partition(".")
     if not dot or not payload or not sig:
-        return None
-    key = get_settings().secret_key.encode()
-    expected = hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(sig, expected):
         return None
     try:
         padded = payload + "=" * (-len(payload) % 4)
         data = json.loads(base64.urlsafe_b64decode(padded.encode()).decode())
     except Exception:
         return None
-    if (
+    if not (
         isinstance(data, list)
-        and len(data) == 3
+        and len(data) == 2
         and isinstance(data[0], int)
         and isinstance(data[1], str)
-        and isinstance(data[2], str)
     ):
-        return data[0], data[1], data[2]
-    return None
+        return None
+    email = email_of(data[0])
+    if email is None or not hmac.compare_digest(sig, _sign_verification_payload(payload, email)):
+        return None
+    return data[0], data[1]

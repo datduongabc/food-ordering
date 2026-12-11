@@ -29,4 +29,6 @@ EXPOSE 8000
 # Seeded photos are synced, missing thumbnails made and migrations run on every start; all
 # three are no-ops once current.
 # The app logs each request itself, with its id, so uvicorn's access log would only repeat it.
-CMD ["sh", "-c", "cp -rT --update=none seed-media media && python -m app.cli thumbnails && alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-4} --proxy-headers --forwarded-allow-ips '*' --no-access-log"]
+# Which proxy may set the client address comes from FORWARDED_ALLOW_IPS (uvicorn reads it;
+# default 127.0.0.1), set in docker-compose.yml to the nginx container alone.
+CMD ["sh", "-c", "cp -rT --update=none seed-media media && python -m app.cli thumbnails && alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers ${WEB_CONCURRENCY:-4} --proxy-headers --no-access-log"]

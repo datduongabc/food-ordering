@@ -1,3 +1,6 @@
+import runpy
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -5,6 +8,8 @@ from pydantic import ValidationError
 from app.core.config import Settings, get_settings
 from app.core.rate_limit import API_WRITES, LOGIN, PASSWORD_RESET_PER_EMAIL, REGISTER
 from app.main import create_app
+from app.modules.auth.service import PUBLIC_SEED_PASSWORD_HASH
+from app.modules.users.models import Role, User
 from tests.data import USER
 
 
@@ -128,6 +133,47 @@ class TestProduction:
     def test_accepts_a_long_random_secret(self):
         settings = Settings(app_env="production", secret_key="x" * 32)
         assert settings.secret_key == "x" * 32
+
+    @pytest.mark.parametrize(
+        "url", ["http://20.205.10.7:8000", "https://dateno.example.com", "http://dateno.vn"]
+    )
+    def test_local_mode_refuses_a_public_address(self, url):
+        # Local mode seeds an admin with a published password and takes sandbox "payments".
+        with pytest.raises(ValidationError, match="APP_ENV=local"):
+            Settings(app_env="local", public_url=url)
+
+    @pytest.mark.parametrize(
+        "url", ["http://localhost:8000", "http://127.0.0.1:5173", "http://[::1]:8000"]
+    )
+    def test_local_mode_runs_on_this_machine(self, url):
+        assert Settings(app_env="local", public_url=url).public_url == url
+
+    def test_public_seed_password_never_signs_in_outside_local(self, client, db, monkeypatch):
+        # A database first migrated in local mode keeps the seeded admin; its password is
+        # in the README, so production must not accept it even if nobody changed it.
+        db.add(
+            User(
+                name="Seed Admin",
+                email="seed.admin@example.com",
+                phone="0811111111",
+                password_hash=PUBLIC_SEED_PASSWORD_HASH,
+                role=Role.ADMIN,
+            )
+        )
+        db.commit()
+        login = {"email": "seed.admin@example.com", "password": "12345678"}
+
+        assert client.post("/api/auth/login", json=login).status_code == 200
+
+        monkeypatch.setattr(get_settings(), "app_env", "production")
+        refused = client.post("/api/auth/login", json=login)
+        assert refused.status_code == 401
+        assert refused.json()["code"] == "invalid_credentials"
+
+    def test_seed_password_hash_matches_the_migration(self):
+        migration = next(Path(__file__).parents[2].glob("alembic/versions/*_seed_local_admin.py"))
+        namespace = runpy.run_path(str(migration))
+        assert namespace["ADMIN_PASSWORD_HASH"] == PUBLIC_SEED_PASSWORD_HASH
 
 
 class TestOutOfRangeValues:

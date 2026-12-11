@@ -18,6 +18,7 @@ jobs:
       - name: Validate Docker Compose Configuration
         env:
           SECRET_KEY: ci-placeholder-secret-key
+          APP_ENV: local
         run: |
           docker compose config -q
           DOMAIN=example.com ACME_EMAIL=ops@example.com \
@@ -27,4 +28,5 @@ jobs:
       - name: Build Docker Compose Images
         env:
           SECRET_KEY: ci-placeholder-secret-key
+          APP_ENV: local
         run: docker compose build
