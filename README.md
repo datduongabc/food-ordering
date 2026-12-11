@@ -222,6 +222,8 @@ npm run test:e2e     # Playwright on desktop and mobile, against the real backen
 
 The end-to-end suite migrates a throwaway SQLite database, starts the backend and serves a production build. Set `E2E_DATABASE_URL` to an empty Postgres database to run it on Postgres instead.
 
+**Performance:** the speed, capacity and reliability targets, their sources and the latest measurements are in [`docs/nfr.md`](docs/nfr.md), with the load and abuse tests in [`loadtest/`](loadtest/README.md).
+
 ---
 
 ## CI/CD Pipeline

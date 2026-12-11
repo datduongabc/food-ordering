@@ -42,6 +42,12 @@ docker run --rm --network "$(basename "$PWD")_proxy" -v "$PWD/loadtest:/scripts"
 docker compose up -d backend
 ```
 
+## NFR check
+
+`nfr.js` plays customers with human pauses and fails when the targets in
+[`docs/nfr.md`](../docs/nfr.md) are missed; `b2s.yml` squeezes the stack onto two cores like the Azure VM
+it is sized for. Commands and results are in that document.
+
 ## Results (2026-10-30, 20-core WSL2 machine, one backend process)
 
 | Test | Result |
