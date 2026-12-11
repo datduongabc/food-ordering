@@ -1,11 +1,11 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Header, Request, status
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from app.core.deps import CurrentUser, DbSession, OptionalUser
 from app.core.email import Mailer, notify
-from app.core.events import BrokerDep, EventBroker
+from app.core.events import BrokerDep, EventBroker, event_stream
 from app.core.idempotency import IdempotencyDep
 from app.core.rate_limit import BOOKINGS, client_ip, rate_limit
 from app.modules.notifications import emails
@@ -66,7 +66,7 @@ def list_my_reservations(db: DbSession, user: CurrentUser):
 
 
 @router.get("/{reservation_id}/stream")
-async def stream_my_reservation(
+def stream_my_reservation(
     reservation_id: int,
     db: DbSession,
     user: CurrentUser,
@@ -75,11 +75,7 @@ async def stream_my_reservation(
 ):
     reservation = service.get_my_reservation(db, user, reservation_id)
     initial = ReservationOut.model_validate(reservation).model_dump(mode="json")
-    return StreamingResponse(
-        broker.stream(f"reservation:{reservation.id}", initial, once=once),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return event_stream(broker, f"reservation:{reservation.id}", initial, db=db, once=once)
 
 
 @router.post("/{reservation_id}/cancel", response_model=ReservationOut)

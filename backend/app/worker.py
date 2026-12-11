@@ -16,7 +16,9 @@ from app.core.email import ConsoleEmailSender, EmailSender, RedisEmailQueue, Smt
 from app.core.images import ensure_thumbnails
 from app.core.observability import configure_logging
 
-logger = logging.getLogger(__name__)
+# Named explicitly: run as `python -m app.worker` this module is `__main__`, outside the "app"
+# logger tree that configure_logging enables at INFO, and every worker log line was dropped.
+logger = logging.getLogger("app.worker")
 
 
 def build_worker_queue(settings: Settings | None = None) -> RedisEmailQueue:

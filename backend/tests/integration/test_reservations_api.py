@@ -1,8 +1,17 @@
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from sqlalchemy import func, select
 
+from app.core.config import get_settings
+from app.core.errors import ConflictError
 from app.modules.reservations import service as reservation_service
+from app.modules.reservations.models import Reservation
+from app.modules.reservations.schemas import ReservationIn
+from tests.conftest import TEST_DATABASE_URL
 from tests.data import USER
 from tests.integration.conftest import register_and_login
 
@@ -108,6 +117,42 @@ class TestCreate:
         assert overflow.status_code == 409
         assert overflow.json()["code"] == "slot_full"
         assert overflow.json()["params"] == {"available_seats": 0}
+
+    @pytest.mark.skipif(
+        not TEST_DATABASE_URL.startswith("postgresql"),
+        reason="SQLite serialises every writer; the race needs real concurrent transactions",
+    )
+    def test_concurrent_bookings_never_overfill_a_slot(
+        self, catalog, db_session_factory, monkeypatch
+    ):
+        # Widens the gap between counting the booked seats and inserting, so every booking
+        # counts before any commits unless the check is serialised per branch.
+        real_settings = reservation_service.get_settings
+
+        def slow_settings():
+            time.sleep(0.05)
+            return real_settings()
+
+        monkeypatch.setattr(reservation_service, "get_settings", slow_settings)
+        data = ReservationIn(**booking(catalog, guest_count=10))
+        start = threading.Barrier(6)
+
+        def attempt() -> str:
+            start.wait()
+            with db_session_factory() as session:
+                try:
+                    reservation_service.create_reservation(session, None, data)
+                    return "booked"
+                except ConflictError as exc:
+                    return exc.code
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            outcomes = sorted(pool.map(lambda _: attempt(), range(6)))
+
+        assert outcomes == ["booked"] * 4 + ["slot_full"] * 2
+        with db_session_factory() as session:
+            seated = session.scalar(select(func.sum(Reservation.guest_count)))
+        assert seated == get_settings().reservation_slot_max_guests
 
     def test_idempotency_key_prevents_duplicate_bookings(self, client, catalog):
         headers = {"Idempotency-Key": "booking-retry-123"}

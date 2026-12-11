@@ -132,8 +132,14 @@ services:
     ports:
       - "${WEB_PORT:-8000}:80"
     volumes:
-      # nginx serves dish photos itself; the backend writes them.
-      - media:/srv/media:ro
+      # nginx serves dish photos itself; the backend writes them, and only its image may seed
+      # the volume (see backup below).
+      - type: volume
+        source: media
+        target: /srv/media
+        read_only: true
+        volume:
+          nocopy: true
     depends_on:
       backend:
         condition: service_healthy
@@ -152,7 +158,15 @@ services:
     volumes:
       - ./deploy/backup.sh:/backup.sh:ro
       - ./backups:/backups
-      - media:/media:ro
+      # nocopy: this image has its own /media (cdrom, floppy, usb owned by root). If this
+      # container mounts the volume first, Docker would seed it from there and the backend,
+      # running as an unprivileged user, could no longer write photos.
+      - type: volume
+        source: media
+        target: /media
+        read_only: true
+        volume:
+          nocopy: true
     depends_on:
       db:
         condition: service_healthy
