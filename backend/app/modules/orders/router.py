@@ -59,10 +59,14 @@ def place_order(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=128)] = None,
 ):
     scope = f"order:{user.id}"
-    cached = idempotency.get(scope, idempotency_key)
+    cached = idempotency.claim(scope, idempotency_key)
     if cached is not None:
         return JSONResponse(cached, status_code=status.HTTP_201_CREATED)
-    order = service.place_order(db, user, data)
+    try:
+        order = service.place_order(db, user, data)
+    except BaseException:
+        idempotency.release(scope, idempotency_key)
+        raise
     notify(background, mailer, emails.order_placed(order))
     payload = _publish_order(broker, order)
     idempotency.set(scope, idempotency_key, payload)

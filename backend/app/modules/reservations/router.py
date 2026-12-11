@@ -48,10 +48,14 @@ def create_reservation(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=128)] = None,
 ):
     scope = f"reservation:user:{user.id}" if user else f"reservation:ip:{client_ip(request)}"
-    cached = idempotency.get(scope, idempotency_key)
+    cached = idempotency.claim(scope, idempotency_key)
     if cached is not None:
         return JSONResponse(cached, status_code=status.HTTP_201_CREATED)
-    reservation = service.create_reservation(db, user, data)
+    try:
+        reservation = service.create_reservation(db, user, data)
+    except BaseException:
+        idempotency.release(scope, idempotency_key)
+        raise
     # Guests leave only a phone number, and unverified addresses never receive booking mail.
     if user is not None and user.is_email_verified:
         notify(background, mailer, emails.reservation_received(reservation, user.email))

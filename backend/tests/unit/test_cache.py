@@ -1,10 +1,14 @@
 import asyncio
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from redis.exceptions import RedisError
 
 from app.core.cache import CatalogCache, RedisCatalogCache
 from app.core.email import Email, RedisEmailQueue
+from app.core.errors import ConflictError
 from app.core.events import EventBroker, format_sse
 from app.core.idempotency import IdempotencyStore, RedisIdempotencyStore
 
@@ -25,6 +29,19 @@ class FakeRedisKV:
         if self.fail:
             raise RedisError("redis down")
         self.store[key] = value
+
+    def set(self, key: str, value: str, *, nx: bool = False, ex: int | None = None) -> bool | None:
+        if self.fail:
+            raise RedisError("redis down")
+        if nx and key in self.store:
+            return None
+        self.store[key] = value
+        return True
+
+    def delete(self, *keys: str) -> int:
+        if self.fail:
+            raise RedisError("redis down")
+        return sum(self.store.pop(key, None) is not None for key in keys)
 
     def incr(self, key: str) -> int:
         if self.fail:
@@ -110,6 +127,56 @@ class TestIdempotencyStore:
 
         fake.fail = True
         assert store.get("order:1", "k1") == {"id": 7}
+
+    @pytest.mark.parametrize("redis_backed", [False, True])
+    def test_claim_lets_only_one_request_run_per_key(self, redis_backed):
+        store = (
+            RedisIdempotencyStore(FakeRedisKV(), prefix="test")
+            if redis_backed
+            else IdempotencyStore(ttl_seconds=60)
+        )
+        assert store.claim("order:1", "k1") is None
+        with pytest.raises(ConflictError) as raised:
+            store.claim("order:1", "k1")
+        assert raised.value.code == "request_in_progress"
+        # Another user's request with the same key is unrelated.
+        assert store.claim("order:2", "k1") is None
+
+        store.set("order:1", "k1", {"id": 7})
+        assert store.claim("order:1", "k1") == {"id": 7}
+
+    @pytest.mark.parametrize("redis_backed", [False, True])
+    def test_release_lets_a_failed_request_be_retried(self, redis_backed):
+        store = (
+            RedisIdempotencyStore(FakeRedisKV(), prefix="test")
+            if redis_backed
+            else IdempotencyStore(ttl_seconds=60)
+        )
+        assert store.claim("order:1", "k1") is None
+        store.release("order:1", "k1")
+        assert store.claim("order:1", "k1") is None
+
+    def test_claim_without_a_key_never_blocks(self):
+        store = IdempotencyStore(ttl_seconds=60)
+        assert store.claim("order:1", None) is None
+        assert store.claim("order:1", None) is None
+        assert store.claim("order:1", "  ") is None
+
+    def test_concurrent_claims_admit_exactly_one(self):
+        store = IdempotencyStore(ttl_seconds=60)
+        start = threading.Barrier(8)
+
+        def attempt() -> str:
+            start.wait()
+            try:
+                store.claim("order:1", "k1")
+                return "claimed"
+            except ConflictError:
+                return "conflict"
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = sorted(pool.map(lambda _: attempt(), range(8)))
+        assert outcomes == ["claimed"] + ["conflict"] * 7
 
 
 class TestEventBrokerAndWorkerQueue:

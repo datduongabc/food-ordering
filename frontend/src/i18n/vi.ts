@@ -715,6 +715,8 @@ export const vi = {
     outside_opening_hours: 'Nhà hàng nhận đặt bàn từ {opening} đến {last_seating}.',
     slot_full:
       'Khung giờ này tại chi nhánh đã kín chỗ (còn {available_seats} chỗ). Vui lòng chọn giờ hoặc chi nhánh khác.',
+    request_in_progress:
+      'Yêu cầu trước của quý khách vẫn đang được xử lý. Vui lòng đợi trong giây lát.',
     reservation_not_found: 'Không tìm thấy lịch đặt bàn.',
     reservation_not_cancellable: 'Chỉ có thể hủy lịch đặt bàn đang chờ xác nhận.',
     user_not_found: 'Không tìm thấy người dùng.',
