@@ -39,20 +39,35 @@ export function HomePage() {
             </ButtonLink>
           </div>
         </div>
-        {dish && (
-          <figure className={styles.featured}>
-            {/* The caption carries the link text; the image link is a duplicate mouse target. */}
-            <Link to={`/menu/${dish.slug}`} tabIndex={-1} aria-hidden="true">
-              <img src={dish.image_url} alt="" className={styles.featuredImage} />
-            </Link>
-            <div className={styles.tag}>
-              <span className={styles.tagLabel}>{t.home.featuredTag}</span>
-              <span className={styles.tagPrice}>{formatVnd(dish.price)}</span>
-            </div>
-            <figcaption className={styles.caption}>
-              <Link to={`/menu/${dish.slug}`}>{localize(dish.name)}</Link>
-            </figcaption>
-          </figure>
+        {featured.isPending ? (
+          // Holds the photo's space while the dish loads; appearing later, it pushed the rest
+          // of the page down on phones (a layout shift Core Web Vitals counts against us).
+          <div className={styles.featured} aria-hidden="true">
+            <div className={styles.featuredImage} />
+            <p className={styles.caption}>&nbsp;</p>
+          </div>
+        ) : (
+          dish && (
+            <figure className={styles.featured}>
+              {/* The caption carries the link text; the image link is a duplicate mouse target. */}
+              <Link to={`/menu/${dish.slug}`} tabIndex={-1} aria-hidden="true">
+                <img
+                  src={dish.image_url}
+                  alt=""
+                  // The largest thing on the page: ahead of the dish thumbnails below it.
+                  fetchPriority="high"
+                  className={styles.featuredImage}
+                />
+              </Link>
+              <div className={styles.tag}>
+                <span className={styles.tagLabel}>{t.home.featuredTag}</span>
+                <span className={styles.tagPrice}>{formatVnd(dish.price)}</span>
+              </div>
+              <figcaption className={styles.caption}>
+                <Link to={`/menu/${dish.slug}`}>{localize(dish.name)}</Link>
+              </figcaption>
+            </figure>
+          )
         )}
       </section>
 

@@ -68,7 +68,10 @@ def _validate_slot(data: ReservationIn) -> None:
 
 def create_reservation(db: Session, user: User | None, data: ReservationIn) -> Reservation:
     _validate_slot(data)
-    if db.get(Location, data.location_id) is None:
+    # Locking the branch row makes concurrent bookings there count the seats one after
+    # another; otherwise each could count before any commits and together overfill the slot.
+    branch = db.scalar(select(Location).where(Location.id == data.location_id).with_for_update())
+    if branch is None:
         raise BadRequestError("Please choose one of our branches.", code="unknown_branch")
 
     booked_guests = int(

@@ -8,7 +8,7 @@ import type { User } from './schemas'
 export function RequireAuth({ children }: { children: (user: User) => ReactNode }) {
   const user = useCurrentUser()
   const location = useLocation()
-  if (user === undefined) return <Loading />
+  if (user === undefined) return <Loading fillPage />
   if (user === null) {
     const next = `${location.pathname}${location.search}`
     return <Navigate to={`/login?next=${encodeURIComponent(next)}`} replace />

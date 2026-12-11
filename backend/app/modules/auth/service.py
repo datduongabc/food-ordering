@@ -34,6 +34,13 @@ INVALID_CODE = "The code is invalid or has expired. Request a new one."
 
 # Verified against when the email is unknown, so response time does not reveal which accounts exist.
 _DUMMY_HASH = hash_password("timing-equaliser-password")
+# The local seed admin's hash (its password, 12345678, is in the README). Kept in step with
+# the seed migration by a test. Outside local mode it never signs in, so a database that was
+# once migrated in local mode cannot be entered with the published password.
+PUBLIC_SEED_PASSWORD_HASH = (
+    "$argon2id$v=19$m=65536,t=3,p=4$jxfrDyuX2o5lWSJTwzFAWg"
+    "$plJBP4OKzLxemoF3FzD2GYOMQ5xc7FKCrfbCceHPWCc"
+)
 
 
 @dataclass(frozen=True)
@@ -73,7 +80,8 @@ def authenticate(db: Session, email: str, password: str) -> User:
         raise UnauthorizedError(INVALID_CREDENTIALS, code="invalid_credentials")
 
     valid, upgraded_hash = verify_password(password, user.password_hash)
-    if not valid:
+    published = user.password_hash == PUBLIC_SEED_PASSWORD_HASH and not get_settings().is_local
+    if not valid or published:
         raise UnauthorizedError(INVALID_CREDENTIALS, code="invalid_credentials")
 
     if upgraded_hash:
@@ -137,6 +145,11 @@ def _too_many_code_attempts() -> TooManyRequestsError:
 
 
 def consume_otp(db: Session, user: User, purpose: OtpPurpose, code: str) -> None:
+    consume_otp_hash(db, user, purpose, hash_otp_code(code))
+
+
+def consume_otp_hash(db: Session, user: User, purpose: OtpPurpose, code_hash: str) -> None:
+    """Like consume_otp, for a code already keyed-hashed (the one-click email link)."""
     settings = get_settings()
     otp = db.scalar(select(OtpCode).where(OtpCode.user_id == user.id, OtpCode.purpose == purpose))
     if otp is None or otp.expires_at <= utcnow():
@@ -144,7 +157,7 @@ def consume_otp(db: Session, user: User, purpose: OtpPurpose, code: str) -> None
     if otp.attempts >= settings.otp_max_attempts:
         raise _too_many_code_attempts()
 
-    if not hmac.compare_digest(otp.code_hash, hash_otp_code(code)):
+    if not hmac.compare_digest(otp.code_hash, code_hash):
         otp.attempts += 1
         db.commit()
         raise BadRequestError(INVALID_CODE, code="invalid_code")
@@ -247,16 +260,18 @@ def verify_email(db: Session, user: User, code: str) -> User:
 
 
 def verify_email_by_token(db: Session, token: str) -> User:
-    parsed = verify_email_verification_token(token)
+    def active_email(user_id: int) -> str | None:
+        user = db.get(User, user_id)
+        return user.email if user is not None and user.deleted_at is None else None
+
+    parsed = verify_email_verification_token(token, active_email)
     if parsed is None:
         raise BadRequestError(INVALID_CODE, code="invalid_code")
-    user_id, email, code = parsed
+    user_id, code_hash = parsed
     user = db.get(User, user_id)
-    if user is None or user.deleted_at is not None or user.email != email:
-        raise BadRequestError(INVALID_CODE, code="invalid_code")
     if user.is_email_verified:
         return user
-    consume_otp(db, user, OtpPurpose.EMAIL_VERIFICATION, code)
+    consume_otp_hash(db, user, OtpPurpose.EMAIL_VERIFICATION, code_hash)
     user.email_verified_at = utcnow()
     db.commit()
     return user

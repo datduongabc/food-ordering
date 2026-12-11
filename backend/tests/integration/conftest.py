@@ -39,6 +39,10 @@ class Outbox:
 def postgres_engine() -> Iterator[Engine]:
     # Schema is built once per run; each test then truncates, which is far cheaper than DDL.
     engine = create_engine(TEST_DATABASE_URL)
+    # The search indexes use pg_trgm operator classes; a fresh database (one never migrated)
+    # lacks the extension, and create_all would fail.
+    with engine.begin() as conn:
+        conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     yield engine

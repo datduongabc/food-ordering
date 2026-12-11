@@ -29,7 +29,7 @@ services:
       # nginx takes the client address from Caddy's X-Forwarded-For, and only from Caddy.
       TRUSTED_PROXY: 172.30.0.10
     networks:
-      - default
+      - proxy
       - edge
 
   backend:
@@ -37,6 +37,11 @@ services:
       APP_ENV: production
       PUBLIC_URL: https://${DOMAIN}
       LOG_FORMAT: json
+
+  # Sends the emails; in local mode it would print sign-in codes to its log instead.
+  worker:
+    environment:
+      APP_ENV: production
 
   db:
     # Reachable by the other containers only.

@@ -23,7 +23,7 @@ export function DishPage() {
   const [adding, setAdding] = useState(false)
   const product = useQuery(catalogQueries.product(slug))
 
-  if (product.isPending) return <Loading />
+  if (product.isPending) return <Loading fillPage />
   if (product.isError) {
     return (
       <div className="page">
@@ -60,7 +60,7 @@ export function DishPage() {
       </nav>
 
       <section className={styles.hero}>
-        <img src={dish.image_url} alt={name} className={styles.image} />
+        <img src={dish.image_url} alt={name} fetchPriority="high" className={styles.image} />
         <div className={styles.info}>
           {dish.category && <span className={styles.category}>{localize(dish.category.name)}</span>}
           <h1 className={styles.name}>{name}</h1>

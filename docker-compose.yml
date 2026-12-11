@@ -17,8 +17,10 @@ services:
       POSTGRES_DB: ${DB_NAME:-dateno}
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+    # Loopback only: with the default password, a port open on every interface would hand the
+    # whole database to anyone on the same network. Tools on this machine still reach it.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -52,17 +54,26 @@ services:
 
   backend:
     build: ./backend
+    # One name for local builds and the registry: set REGISTRY (e.g. myregistry.azurecr.io)
+    # and TAG (e.g. the commit) in .env, then `docker compose build && docker compose push`
+    # on the build machine and `docker compose pull` on the server.
+    image: ${REGISTRY:-local}/dateno-backend:${TAG:-latest}
     container_name: dateno_backend
     restart: unless-stopped
     environment:
       # local: OTP emails print to this container's log, MoMo runs in sandbox mode and the
-      # local admin is seeded. Use production only behind HTTPS.
-      APP_ENV: ${APP_ENV:-local}
+      # local admin is seeded. Use production only behind HTTPS. No default: a server started
+      # without choosing would otherwise run in local mode.
+      APP_ENV: ${APP_ENV:?Set APP_ENV in .env to local or production}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
       # Set DATABASE_URL yourself when the password needs URL-encoding.
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-dateno}}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
+      # uvicorn takes the client address from X-Forwarded-For only when nginx sent the request;
+      # anything else on this network would otherwise pick its own address per request and
+      # slip past every per-address limit.
+      FORWARDED_ALLOW_IPS: 172.29.0.10
       DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
       MEDIA_DIR: /app/media
@@ -85,6 +96,9 @@ services:
       EMAIL_WORKER_ENABLED: ${EMAIL_WORKER_ENABLED:-true}
     volumes:
       - media:/app/media
+    networks:
+      - default
+      - proxy
     depends_on:
       db:
         condition: service_healthy
@@ -97,12 +111,14 @@ services:
       retries: 20
 
   worker:
+    # The backend's image with another command, so the registry holds one image, not two.
     build: ./backend
+    image: ${REGISTRY:-local}/dateno-backend:${TAG:-latest}
     container_name: dateno_worker
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]
     environment:
-      APP_ENV: ${APP_ENV:-local}
+      APP_ENV: ${APP_ENV:?Set APP_ENV in .env to local or production}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${DB_USER:-postgres}:${DB_PASSWORD:-postgres}@db:5432/${DB_NAME:-dateno}}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -121,19 +137,45 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    # The worker refreshes this file after every queue poll that reached Redis; older than a
+    # minute means it is stuck or cut off, which "Up" alone would hide.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, tempfile, time; f = os.path.join(tempfile.gettempdir(), 'dateno-worker-alive'); sys.exit(not os.path.exists(f) or time.time() - os.path.getmtime(f) > 60)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
 
   web:
     build:
       context: ./frontend
       args:
         VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+    image: ${REGISTRY:-local}/dateno-web:${TAG:-latest}
     container_name: dateno_web
     restart: unless-stopped
+    # The app's own page from nginx itself, without touching the backend.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    # Only on the proxy network, so its requests to the backend always come from this fixed
+    # address, the one address the backend trusts (FORWARDED_ALLOW_IPS above).
+    networks:
+      proxy:
+        ipv4_address: 172.29.0.10
     ports:
       - "${WEB_PORT:-8000}:80"
     volumes:
-      # nginx serves dish photos itself; the backend writes them.
-      - media:/srv/media:ro
+      # nginx serves dish photos itself; the backend writes them, and only its image may seed
+      # the volume (see backup below).
+      - type: volume
+        source: media
+        target: /srv/media
+        read_only: true
+        volume:
+          nocopy: true
     depends_on:
       backend:
         condition: service_healthy
@@ -152,10 +194,27 @@ services:
     volumes:
       - ./deploy/backup.sh:/backup.sh:ro
       - ./backups:/backups
-      - media:/media:ro
+      # nocopy: this image has its own /media (cdrom, floppy, usb owned by root). If this
+      # container mounts the volume first, Docker would seed it from there and the backend,
+      # running as an unprivileged user, could no longer write photos.
+      - type: volume
+        source: media
+        target: /media
+        read_only: true
+        volume:
+          nocopy: true
     depends_on:
       db:
         condition: service_healthy
+
+networks:
+  # Only nginx and the backend: requests reach the backend from nginx's fixed address alone.
+  # A separate network, so the default one (and an existing install's containers on it)
+  # stays as it was.
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
 
 volumes:
   postgres_data:

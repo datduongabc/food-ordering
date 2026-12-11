@@ -4,10 +4,17 @@ import { useErrorMessage } from '@/i18n/errors'
 import { Button } from './Button'
 import styles from './StatusView.module.css'
 
-export function Loading({ label }: { label?: string }) {
+/**
+ * `fillPage` when it stands in for a whole page: it then keeps the footer below the screen,
+ * instead of showing it and pushing it away once the page arrives (a layout shift).
+ */
+export function Loading({ label, fillPage = false }: { label?: string; fillPage?: boolean }) {
   const { t } = useI18n()
   return (
-    <div className={styles.loading} role="status">
+    <div
+      className={fillPage ? `${styles.loading} ${styles.fillPage}` : styles.loading}
+      role="status"
+    >
       <span className={styles.spinner} aria-hidden="true" />
       {label ?? t.common.loading}
     </div>

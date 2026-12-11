@@ -1,0 +1,12 @@
+# Squeezes the whole stack onto two CPU cores, like the 2-vCPU Azure B2s the NFR targets are
+# set for, so a run on a bigger machine still says whether that VM would hold up. k6 runs
+# outside this file and keeps the other cores, so the load generator is not the bottleneck.
+x-two-cores: &two-cores
+  cpuset: "0,1"
+
+services:
+  db: *two-cores
+  redis: *two-cores
+  backend: *two-cores
+  worker: *two-cores
+  web: *two-cores

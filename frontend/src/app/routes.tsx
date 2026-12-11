@@ -17,6 +17,10 @@ export const routes: RouteObject[] = [
   {
     element: <SiteLayout />,
     errorElement: <ErrorPage />,
+    // Opening a lazy page directly renders nothing until its chunk arrives, which is what
+    // React Router does anyway; declaring it keeps that brief blank frame from logging a
+    // warning on every such page load.
+    HydrateFallback: () => null,
     children: [
       { index: true, element: <HomePage /> },
       {

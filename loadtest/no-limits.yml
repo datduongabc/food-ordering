@@ -2,3 +2,6 @@ services:
   backend:
     environment:
       RATE_LIMITS_ENABLED: "false"
+      # The k6 scripts call the backend directly with a made-up X-Forwarded-For per virtual
+      # user, to look like many visitors; trust it here only.
+      FORWARDED_ALLOW_IPS: "*"

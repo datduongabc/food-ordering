@@ -2,6 +2,7 @@ from datetime import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,6 +12,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 DEFAULT_SECRET_KEY = "change-me-in-production"
 MIN_SECRET_KEY_LENGTH = 32
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class Settings(BaseSettings):
@@ -92,6 +94,18 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"SECRET_KEY must be set to a random value of at least {MIN_SECRET_KEY_LENGTH} "
                 "characters in production."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _local_mode_stays_on_this_machine(self) -> "Settings":
+        # Local mode seeds an admin whose password is published, prints sign-in codes to the
+        # log, takes sandbox "payments" that charge nothing and serves cookies without Secure.
+        # A public address means the site is reachable by others, where none of that is safe.
+        if self.app_env == "local" and urlsplit(self.public_url).hostname not in LOOPBACK_HOSTS:
+            raise ValueError(
+                f"APP_ENV=local only runs with PUBLIC_URL on this machine (got {self.public_url})."
+                " Use APP_ENV=production for a server others can reach."
             )
         return self
 

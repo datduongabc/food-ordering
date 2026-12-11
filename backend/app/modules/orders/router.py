@@ -1,12 +1,12 @@
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, Response, status
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse
 
 from app.core.deps import CurrentUser, DbSession
 from app.core.email import Mailer, notify
 from app.core.errors import BadRequestError, NotFoundError
-from app.core.events import BrokerDep, EventBroker
+from app.core.events import BrokerDep, EventBroker, event_stream
 from app.core.idempotency import IdempotencyDep
 from app.core.rate_limit import ORDERS, PAYMENTS, rate_limit
 from app.modules.notifications import emails
@@ -59,10 +59,14 @@ def place_order(
     idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=128)] = None,
 ):
     scope = f"order:{user.id}"
-    cached = idempotency.get(scope, idempotency_key)
+    cached = idempotency.claim(scope, idempotency_key)
     if cached is not None:
         return JSONResponse(cached, status_code=status.HTTP_201_CREATED)
-    order = service.place_order(db, user, data)
+    try:
+        order = service.place_order(db, user, data)
+    except BaseException:
+        idempotency.release(scope, idempotency_key)
+        raise
     notify(background, mailer, emails.order_placed(order))
     payload = _publish_order(broker, order)
     idempotency.set(scope, idempotency_key, payload)
@@ -80,7 +84,7 @@ def get_order(order_id: int, db: DbSession, user: CurrentUser):
 
 
 @router.get("/orders/{order_id}/stream")
-async def stream_order(
+def stream_order(
     order_id: int,
     db: DbSession,
     user: CurrentUser,
@@ -89,11 +93,7 @@ async def stream_order(
 ):
     order = service.get_order(db, user, order_id)
     initial = OrderOut.model_validate(order).model_dump(mode="json")
-    return StreamingResponse(
-        broker.stream(f"order:{order.id}", initial, once=once),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return event_stream(broker, f"order:{order.id}", initial, db=db, once=once)
 
 
 @router.post("/orders/{order_id}/cancel", response_model=OrderOut)

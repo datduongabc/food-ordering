@@ -7,7 +7,8 @@ visitor from the host. They only read data or sign in with unknown emails, so th
 database as it was.
 
 Run them against a local stack (`docker compose up -d`) from the repository root, never
-against a server you do not own.
+against a server you do not own. The containers join the project's `proxy` network, the only
+one nginx is on.
 
 ```bash
 # A real visitor's experience while something else runs (seconds)
@@ -21,12 +22,12 @@ loadtest/visitor.sh 25 & loadtest/endpoint.sh '/api/products?page=1' 300; wait
 
 # Many addresses, each just under nginx's per-address limit
 for i in $(seq 1 10); do
-  docker run --rm -d --network restaurant_project_default -v "$PWD/loadtest:/scripts" \
+  docker run --rm -d --network "$(basename "$PWD")_proxy" -v "$PWD/loadtest:/scripts" \
     -e TARGET='/api/products/search?q=bo' grafana/k6 run --quiet /scripts/steady.js
 done
 
 # Slowloris: 4000 connections sending headers slowly for 35 s
-docker run --rm --network restaurant_project_default -v "$PWD/loadtest:/s" \
+docker run --rm --network "$(basename "$PWD")_proxy" -v "$PWD/loadtest:/s" \
   python:3.12-slim python -I /s/slowloris.py web 4000 35
 ```
 
@@ -36,10 +37,16 @@ sign-ins a minute):
 
 ```bash
 docker compose -f docker-compose.yml -f loadtest/no-limits.yml up -d backend
-docker run --rm --network restaurant_project_default -v "$PWD/loadtest:/scripts" \
+docker run --rm --network "$(basename "$PWD")_proxy" -v "$PWD/loadtest:/scripts" \
   -e RATE=20 grafana/k6 run --quiet /scripts/login.js
 docker compose up -d backend
 ```
+
+## NFR check
+
+`nfr.js` plays customers with human pauses and fails when the targets in
+[`docs/nfr.md`](../docs/nfr.md) are missed; `b2s.yml` squeezes the stack onto two cores like the Azure VM
+it is sized for. Commands and results are in that document.
 
 ## Results (2026-10-30, 20-core WSL2 machine, one backend process)
 

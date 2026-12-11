@@ -11,6 +11,7 @@ from redis import Redis
 from redis.exceptions import RedisError
 
 from app.core.config import Settings, get_settings
+from app.core.redis_client import shared_redis
 
 logger = logging.getLogger(__name__)
 
@@ -143,14 +144,8 @@ def get_email_sender() -> EmailSender:
     if settings.smtp_configured:
         sender: EmailSender = SmtpEmailSender(settings)
         if settings.redis_configured:
-            client = Redis.from_url(
-                settings.redis_url,
-                decode_responses=True,
-                socket_connect_timeout=2,
-                socket_timeout=2,
-            )
             return RedisEmailQueue(
-                client,
+                shared_redis(settings.redis_url),
                 sender,
                 prefix=settings.redis_key_prefix,
                 max_retries=settings.smtp_max_retries,
