@@ -220,3 +220,20 @@ def test_redis_email_queue_falls_back_to_direct_send_when_redis_is_down(monkeypa
         ),
     )
     assert isinstance(get_email_sender(), RedisEmailQueue)
+
+
+def test_queue_reuses_one_redis_client_across_requests(monkeypatch):
+    # A client per request opens a fresh TCP connection to Redis for every email; redis-py
+    # clients are thread-safe and pool connections, so one per process is enough.
+    monkeypatch.setattr(
+        email_module,
+        "get_settings",
+        lambda: settings(
+            smtp_username="a@gmail.com",
+            smtp_password="x",
+            redis_url="redis://localhost:6379/0",
+        ),
+    )
+    first, second = get_email_sender(), get_email_sender()
+    assert isinstance(first, RedisEmailQueue) and isinstance(second, RedisEmailQueue)
+    assert first._redis is second._redis

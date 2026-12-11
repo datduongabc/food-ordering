@@ -9,13 +9,13 @@ from collections import Counter
 from typing import Any
 
 from fastapi import FastAPI
-from redis import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.db import engine
+from app.core.redis_client import shared_redis
 
 BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5)
 
@@ -94,12 +94,7 @@ def check_readiness(app: FastAPI, db: Session) -> dict[str, Any]:
     if settings.redis_configured:
         r_start = time.perf_counter()
         try:
-            client = Redis.from_url(
-                settings.redis_url,
-                decode_responses=True,
-                socket_connect_timeout=1,
-                socket_timeout=1,
-            )
+            client = shared_redis(settings.redis_url, timeout=1)
             client.ping()
             prefix = settings.redis_key_prefix
             email_queue = {
