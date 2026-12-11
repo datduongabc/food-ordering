@@ -1,18 +1,28 @@
-FROM python:3.14-slim
+# Build stage: resolves and installs the locked dependencies. uv and its download cache stay
+# here; the image that runs gets only the finished virtual environment.
+FROM python:3.14-slim AS deps
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /usr/local/bin/uv
 
-ENV PYTHONUNBUFFERED=1 \
-    UV_COMPILE_BYTECODE=1 \
+ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
-    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PROJECT_ENVIRONMENT=/opt/venv
+
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+# The cache lives in BuildKit, not in a layer: rebuilds reuse downloads, the image never ships
+# them (it carried 107 MB of them before).
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --no-install-project
+
+# Same base as the build stage, so the venv's interpreter path still exists.
+FROM python:3.14-slim
+
+ENV PYTHONUNBUFFERED=1 \
     PATH=/opt/venv/bin:$PATH
 
 WORKDIR /app
-
-# Dependencies first, so code changes reuse the cached layer.
-COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+COPY --from=deps /opt/venv /opt/venv
 
 COPY alembic.ini ./
 COPY alembic ./alembic
