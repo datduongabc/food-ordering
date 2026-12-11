@@ -11,9 +11,12 @@ import styles from './ProductCard.module.css'
 export function ProductCard({
   product,
   headingLevel = 2,
+  priority = false,
 }: {
   product: Product
   headingLevel?: 2 | 3
+  /** The first card on the page: usually its largest image, so fetched first and eagerly. */
+  priority?: boolean
 }) {
   const { t } = useI18n()
   const localize = useLocalize()
@@ -25,7 +28,13 @@ export function ProductCard({
   return (
     <article className={styles.card}>
       <Link to={href} tabIndex={-1} aria-hidden="true">
-        <img src={product.thumbnail_url} alt="" loading="lazy" className={styles.image} />
+        <img
+          src={product.thumbnail_url}
+          alt=""
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
+          className={styles.image}
+        />
       </Link>
       <div className={styles.body}>
         {product.category && (

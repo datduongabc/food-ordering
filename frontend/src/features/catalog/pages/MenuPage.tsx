@@ -43,8 +43,8 @@ function useMenuParams() {
 function DishGrid({ products }: { products: Product[] }) {
   return (
     <div className={styles.grid}>
-      {products.map((product) => (
-        <ProductCard key={product.id} product={product} />
+      {products.map((product, index) => (
+        <ProductCard key={product.id} product={product} priority={index === 0} />
       ))}
     </div>
   )
@@ -146,7 +146,7 @@ export function MenuPage() {
       )}
 
       {active.isPending && !products ? (
-        <Loading />
+        <Loading fillPage />
       ) : active.isError ? (
         <ErrorView error={active.error} onRetry={() => void active.refetch()} />
       ) : products && products.length > 0 ? (

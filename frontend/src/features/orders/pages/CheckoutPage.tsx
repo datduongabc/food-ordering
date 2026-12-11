@@ -38,7 +38,7 @@ export function CheckoutPage() {
       {(user) => {
         if (error && !cart) return <ErrorView error={error} />
         if (locations.error) return <ErrorView error={locations.error} />
-        if (!cart || !locations.data) return <Loading />
+        if (!cart || !locations.data) return <Loading fillPage />
         if (cart.items.length === 0) {
           return (
             <div className="page">
