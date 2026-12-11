@@ -37,6 +37,18 @@ server {
 
     include /etc/nginx/security-headers.conf;
 
+    # Without this the app's JavaScript went out uncompressed, about three times the bytes:
+    # seconds of extra loading on a phone. Bundle files are compressed at build time and sent
+    # as they are; API JSON is compressed per response, cheaply at level 5. The HTTPS proxy
+    # in production may compress too; it leaves responses that already are alone.
+    gzip_static on;
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 1024;
+    gzip_proxied any;
+    gzip_vary on;
+    gzip_types application/json application/javascript text/css image/svg+xml;
+
     location /api/ {
         include /etc/nginx/api-proxy.conf;
     }

@@ -8,6 +8,10 @@ ARG VITE_SENTRY_DSN=""
 ENV VITE_SENTRY_DSN=$VITE_SENTRY_DSN
 # Type checking and tests run in CI; the image only needs the bundle.
 RUN npx vite build
+# Compressed once here so nginx serves .gz files as they are (gzip_static) instead of
+# spending CPU on every download.
+RUN find dist -type f \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.json' \) \
+      -size +1k -exec gzip -9 -k {} +
 
 FROM nginx:1.29-alpine
 # Only an HTTPS proxy in front (docker-compose.prod.yml) may report client addresses.
